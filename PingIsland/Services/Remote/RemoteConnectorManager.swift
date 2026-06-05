@@ -2204,7 +2204,24 @@ private enum RemoteSSHCommandRunner {
             arguments += ["-p", "\(port)"]
         }
         arguments.append(target)
-        arguments.append(remoteCommand)
+        // Run the generated POSIX sh script under an explicit /bin/sh so a
+        // non-POSIX login shell (fish, etc.) never parses the script body and
+        // fails with syntax errors.
+        //
+        // We deliberately do NOT pipe the script into /bin/sh's stdin
+        // (`echo … | base64 -d | /bin/sh`): that makes the spawned command's
+        // stdin the base64 pipe — already at EOF — severing it from the SSH
+        // channel. It breaks the long-lived bidirectional `remote-agent-attach`
+        // stream, which relays SSH stdin -> control socket to deliver decisions
+        // (the regression that 0.21.0's wrapper introduced).
+        //
+        // Instead run `/bin/sh -c 'eval "$(… | base64 -d)"'`. The login shell
+        // only sees a single-quoted literal (base64's alphabet has no shell
+        // metacharacters, so fish/zsh/etc. never interpret the script body),
+        // while the decode + eval happen inside /bin/sh, which directly inherits
+        // the SSH channel's stdin/stdout.
+        let encoded = Data(remoteCommand.utf8).base64EncodedString()
+        arguments.append("/bin/sh -c 'eval \"$(echo \(encoded) | base64 -d)\"'")
         return arguments
     }
 
